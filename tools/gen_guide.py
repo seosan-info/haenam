@@ -1511,7 +1511,7 @@ def build_dong_index_summary(site: Site):
     body.append('<ul class="list">' + "\n".join(rows) + "</ul>")
     if min_pop:
         body.append(f'<p class="note">읍·면별 개별 페이지는 인구 {fmt(min_pop)}명 이상이고 병의원·약국이 5곳 이상인 곳만 만들고 있습니다. '
-                    f'{site.label}는 모든 읍·면이 이 기준에 못 미쳐 이 현황 페이지 하나로 묶었습니다. '
+                    f'{site.label}{josa(site.label, "은", "는")} 모든 읍·면이 이 기준에 못 미쳐 이 현황 페이지 하나로 묶었습니다. '
                     f'병의원·약국·마트·놀이터 전체 목록은 <a href="../hospital/">병의원·약국</a>, <a href="../mart/">마트·편의</a>, '
                     f'<a href="../kids/">놀이터·키즈</a> 가이드에서 보실 수 있습니다.</p>')
     ld = [
@@ -2059,8 +2059,12 @@ def update_sitemap(repo: Path, base: str, paths, lastmod: str, dry=False):
     for u, lm in others:
         lines.append("  <url>\n")
         lines.append(f"    <loc>{u}</loc>\n")
-        if lm:
+        if u.rstrip("/") == base.rstrip("/") and lastmod:      # 메인 URL 은 이번 기준일로
+            lines.append(f"    <lastmod>{lastmod}</lastmod>\n")
+        elif lm:
             lines.append(f"    <lastmod>{lm.group(1)}</lastmod>\n")
+        elif lastmod:
+            lines.append(f"    <lastmod>{lastmod}</lastmod>\n")
         lines.append("  </url>\n")
     for p in paths:
         lines.append("  <url>\n")
