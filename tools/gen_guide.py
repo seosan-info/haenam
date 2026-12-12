@@ -451,6 +451,7 @@ class Site:
         self.tabs = self._tab_counts()
         self.dong_of = {}
         self.dongs = OrderedDict()
+        self.dongs_all = OrderedDict()
         self._build_dongs()
 
     # ── 동·읍·면별 색인
@@ -505,6 +506,7 @@ class Site:
             (n, d) for n, d in raw.items()
             if len(d["places"]) + len(d["parks"]) + len(d["trips"]) >= DONG_MIN_ITEMS
         )
+        self.dongs_all = OrderedDict(dongs)   # 기준 미달로 페이지를 못 만드는 동네도 현황에 남긴다
         # 2026-12-12 덕환 님 기준: 인구 3만 미만이거나 병의원·약국이 5곳 미만인 읍·면은
         # 별도 페이지를 만들지 않고 상위 지역 페이지로 묶는다. 기준은 tools/dong_rule.json.
         try:
@@ -1460,6 +1462,76 @@ def build_dong_index(site: Site):
     return path, title, desc, h1, lead, "\n".join(body), ld
 
 
+def build_dong_index_summary(site: Site):
+    """별도 페이지를 만들지 않는 동·읍·면만 있는 지역의 상위 /guide/dong/ 페이지.
+
+    인구·병의원 기준(tools/dong_rule.json)에 못 미쳐 개별 페이지가 없더라도,
+    읍·면별 수록 현황을 한 장에 묶어 404 없이 검색에서 동네 이름으로 들어올 수 있게 한다.
+    """
+    path = "guide/dong/"
+    dongs = site.dongs_all
+    n = len(dongs)
+    try:
+        rule = json.loads((site.repo / "tools" / "dong_rule.json").read_text(encoding="utf-8"))
+    except Exception:
+        rule = {}
+    pop = rule.get("pop") or {}
+    min_pop = int(rule.get("min_pop") or 0)
+    tot = sum(len(d["places"]) + len(d["parks"]) + len(d["trips"]) for d in dongs.values())
+    title = f"{site.label} 읍·면별 생활정보 현황 {fmt(n)}곳 — 병원·약국·마트·놀이터 | {site.label} 생활정보"
+    desc = (f"{site.label} {n}개 읍·면별로 병의원·약국·마트·편의점·운동시설·놀이터·키즈카페와 아이 나들이 수록 현황을 정리했습니다. "
+            f"수록 장소 {fmt(tot)}곳. 동네 이름과 인구, 시설 수를 한 번에 볼 수 있습니다.")
+    h1 = f"{site.label} 읍·면별 생활정보 현황 ({fmt(n)}개 읍·면)"
+    lead = (f"{site.label}{josa(site.label, '은', '는')} 읍·면마다 인구가 적어 동네별 페이지를 따로 만들지 않고, "
+            f"이 한 장에 읍·면별 수록 현황을 모았습니다. 동네 이름으로 찾아오셨다면 아래 표에서 규모를 확인하고 "
+            f"<a href='../'>생활정보 가이드</a>에서 전체 목록을 보세요.")
+    body = ['<h2>읍·면별 현황</h2>',
+            '<p class="note">수록 장소가 많은 읍·면부터 적었습니다. 인구는 주민등록 기준 근사치입니다.</p>']
+    rows = []
+    order = sorted(dongs.items(), key=lambda kv: (-(len(kv[1]["places"]) + len(kv[1]["parks"]) + len(kv[1]["trips"])), kv[0]))
+    for nm, d in order:
+        b = dong_buckets(d)
+        bits = []
+        if b["clinic"] or b["pharm"]:
+            bits.append(f"병의원·약국 {fmt(len(b['clinic']) + len(b['pharm']))}")
+        if b["mart"]:
+            bits.append(f"마트 {fmt(len(b['mart']))}")
+        if b["sports"]:
+            bits.append(f"운동 {fmt(len(b['sports']))}")
+        if b["park"]:
+            bits.append(f"놀이터·키즈 {fmt(len(b['park']))}")
+        if d["trips"]:
+            bits.append(f"나들이 {fmt(len(d['trips']))}")
+        if d["stores"]:
+            bits.append(f"할인매장 {fmt(len(d['stores']))}")
+        pv = pop.get(nm)
+        poptxt = f"인구 {fmt(pv)}명" if isinstance(pv, (int, float)) else ""
+        meta = " · ".join([x for x in (poptxt, " · ".join(bits)) if x])
+        rows.append(f"<li><p class=\"nm\">{esc(nm)}</p><p class=\"meta\">{esc(meta)}</p></li>")
+    body.append('<ul class="list">' + "\n".join(rows) + "</ul>")
+    if min_pop:
+        body.append(f'<p class="note">읍·면별 개별 페이지는 인구 {fmt(min_pop)}명 이상이고 병의원·약국이 5곳 이상인 곳만 만들고 있습니다. '
+                    f'{site.label}는 모든 읍·면이 이 기준에 못 미쳐 이 현황 페이지 하나로 묶었습니다. '
+                    f'병의원·약국·마트·놀이터 전체 목록은 <a href="../hospital/">병의원·약국</a>, <a href="../mart/">마트·편의</a>, '
+                    f'<a href="../kids/">놀이터·키즈</a> 가이드에서 보실 수 있습니다.</p>')
+    ld = [
+        breadcrumb_ld(site, [(f"{site.label} 생활정보", site.base), ("생활정보 가이드", site.base + "guide/"),
+                             ("읍·면별 현황", site.base + path)]),
+        {
+            "@context": "https://schema.org",
+            "@type": "CollectionPage",
+            "name": h1,
+            "url": site.base + path,
+            "isPartOf": {"@type": "WebSite", "name": f"{site.label} 생활정보", "url": site.base},
+            "about": [{"@type": "Place", "name": nm, "address": {"@type": "PostalAddress",
+                                                                  "addressRegion": site.label,
+                                                                  "addressLocality": nm}}
+                      for nm in dongs],
+        },
+    ]
+    return path, title, desc, h1, lead, "\n".join(body), ld
+
+
 DONG_KW = [("clinic", "병의원"), ("pharm", "약국"), ("mart", "마트"), ("park", "놀이터"),
            ("trips", "나들이"), ("sports", "운동시설"), ("stores", "할인매장")]
 
@@ -1776,7 +1848,7 @@ def _routes_sections(bus, site_name=""):
                     if url else "")
             rows.append([r.get("dest"), r.get("kind"), r.get("dur"), r.get("fare"), when, link, r.get("note")])
         secs.append(("시외·고속·공항·기차 노선",
-                     "동탄역·병점역·수원역·수원터미널에서 출발하는 노선입니다. 요금과 출발 시각은 좌석 등급·운행일마다 달라 표에는 \"예매처 확인\"으로 적었습니다. 예매 링크에서 날짜와 시간을 골라 실제 요금·시각을 확인하세요.",
+                     "해남군 터미널에서 출발하는 노선입니다. 요금과 출발 시각은 좌석 등급·운행일마다 달라 표에는 \"예매처 확인\"으로 적었습니다. 예매 링크에서 날짜와 시간을 골라 실제 요금·시각을 확인하세요.",
                      _table(["행선지", "구분", "소요", "요금", "출발 시각", "예매", "비고"], rows, raw_cols=(6,))))
     elif tr:
         rows = []
@@ -2229,11 +2301,13 @@ def main():
         built.append(build_dong_index(site))
         for nm in site.dongs:
             built.append(build_dong_page(site, nm))
+    elif site.dongs_all:
+        built.append(build_dong_index_summary(site))
 
     foot_items = [(f"🏠 {site.label} 생활정보", site.base), ("가이드 전체", site.base + "guide/")] + \
                  [(site.tab_title(k), site.base + f"guide/{k}/") for k in tabs]
-    if site.dongs:
-        foot_items.append((f"🏘️ 동·읍·면별 {len(site.dongs)}곳", site.base + "guide/dong/"))
+    if site.dongs or site.dongs_all:
+        foot_items.append((f"🏘️ 동·읍·면별 {len(site.dongs) or len(site.dongs_all)}곳", site.base + "guide/dong/"))
     paths = []
     for path, title, desc, h1, lead, main, ld in built:
         depth = len([x for x in path.split("/") if x])
@@ -2243,7 +2317,7 @@ def main():
         if path != "guide/":
             nav_items.append(("📋 가이드 전체", up))
             nav_items += [(site.tab_title(k), f"{up}{k}/") for k in tabs]
-            if site.dongs:
+            if site.dongs or site.dongs_all:
                 nav_items.append(("🏘️ 동·읍·면별", f"{up}dong/"))
         html_text = render_page(site, path, title, desc, h1, lead, main, ld,
                                 nav_items=nav_items, foot_items=foot_items, back=back)
